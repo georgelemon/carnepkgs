@@ -25,6 +25,47 @@ jobs:
       - name: Setup Carne
         uses: getcarne/action@main
 
+      - name: Setup Nim (hybrid packages)
+        uses: nimbase/setup-nim-action@main
+        with:
+          nim-version: stable
+
+      - name: Install clue (hybrid packages)
+        shell: bash
+        run: |
+          set -eu
+          os="${{ runner.os }}"
+          arch="${{ runner.arch }}"
+          case "${os}" in
+            Linux)
+              case "${arch}" in
+                X64) asset="clue_linux-x86_64.tar.gz" ;;
+                ARM64) asset="clue_linux-arm64.tar.gz" ;;
+                *) echo "::error::unsupported Linux arch: ${arch}"; exit 1 ;;
+              esac
+              ;;
+            macOS)
+              case "${arch}" in
+                X64) asset="clue_macos-x86_64.tar.gz" ;;
+                ARM64) asset="clue_macos-arm64.tar.gz" ;;
+                *) echo "::error::unsupported macOS arch: ${arch}"; exit 1 ;;
+              esac
+              ;;
+            *) echo "::error::unsupported os: ${os}"; exit 1 ;;
+          esac
+          url="https://github.com/openpeeps/clue/releases/latest/download/${asset}"
+          echo ">> downloading ${url}"
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          curl -fsSL "${url}" -o "${work}/clue.tar.gz"
+          tar xzf "${work}/clue.tar.gz" -C "${work}"
+          bin="$(find "${work}" -type f -name 'clue' | head -n 1)"
+          [ -n "${bin}" ] || { echo "::error::clue binary not found in archive"; exit 1; }
+          chmod +x "${bin}"
+          mkdir -p "$HOME/.clue/bin"
+          install -m 0755 "${bin}" "$HOME/.clue/bin/clue"
+          echo "$HOME/.clue/bin" >> "$GITHUB_PATH"
+
       - name: Validate packages.json and changed packages
         shell: bash
         env:
@@ -266,6 +307,28 @@ jobs:
 
             # install by URL proves the repo is consumable
             carne pkg install "$url"
+
+            # hybrid packages (JS + native .addon): built artifacts are
+            # gitignored, so the fresh clone/install has no .addon yet.
+            # Build in the clone, then copy the artifact into the
+            # installed copy so the smoke test via pkg/<name> resolves.
+            # Pure-JS packages skip this entirely.
+            if ls "$CLONE"/native/*.nim >/dev/null 2>&1; then
+              echo "native addon detected, building..."
+              if ls "$CLONE"/*.nimble >/dev/null 2>&1; then
+                (cd "$CLONE" && clue install --depsOnly)
+              fi
+              if [ -f "$CLONE/native/build.sh" ]; then
+                (cd "$CLONE" && sh native/build.sh)
+              else
+                (cd "$CLONE" && carne build)
+              fi
+              INSTALLED_VER="$(ls -d ~/.carne/packages/"$name"/* 2>/dev/null | head -n 1 || true)"
+              if [ -n "${INSTALLED_VER:-}" ]; then
+                mkdir -p "$INSTALLED_VER/native"
+                cp "$CLONE"/native/*.addon "$INSTALLED_VER/native/" 2>/dev/null || true
+              fi
+            fi
 
             # smoke: the package must load via require("pkg/<name>")
             SMOKE="$(mktemp /tmp/smoke-XXXXXX.js)"
