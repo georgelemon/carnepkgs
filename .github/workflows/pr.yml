@@ -246,7 +246,8 @@ jobs:
             # tags already checked non-empty above; connectivity first
             git ls-remote "$url" HEAD
 
-            # semver tag required (0.1.0 or v0.1.0 style)
+            # semver tag preferred (pinned installs), but untagged packages
+            # are allowed: they install from the default branch as HEAD.
             if ! git ls-remote --tags "$url" | awk '{print $2}' \
                 | sed -e 's|^refs/tags/||' -e 's/\^{}$//' | sort -u \
                 | python3 -c 'import re, sys
@@ -262,8 +263,7 @@ jobs:
                   print(f"semver tag: {t}")
                   break
           sys.exit(0 if found else 1)'; then
-              echo "::error::$name: no semver tag found (push 0.1.0 or v0.1.0)"
-              exit 1
+              echo "::warning::$name: no semver tag found (installs from the default branch as HEAD; push 0.1.0 or v0.1.0 for pinned installs)"
             fi
 
             CLONE="$(mktemp -d)/pkg"
